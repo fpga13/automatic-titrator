@@ -45,6 +45,7 @@ use IEEE.NUMERIC_STD.ALL;
 
 entity lcd_drv is port(
 lcd_clk  : in  std_logic;
+lcd_rst  : in  std_logic;
 lcd_en   : in  std_logic;
 lcd_char : in  std_logic_vector(7 downto 0);
 lcd_trig : in  std_logic;
@@ -99,6 +100,7 @@ signal delay_cnt : integer := 0;
 -- It sends entire byte (cmd/dat) via I2c to the LCD
 component lcd_sender is port(
 clock : in  std_logic;
+reset : in  std_logic;
 tick  : in  std_logic;
 tbyte : in  std_logic_vector(7 downto 0);
 ttrig : in  std_logic;
@@ -121,27 +123,34 @@ signal send_mode : std_logic := '0';
 begin
 
 LCD_SEND : lcd_sender port map(
-clock => lcd_clk,
-tick => tick,
-tbyte => send_byte,
-ttrig => send_trig,
-tcmd => send_mode,
-tbusy => send_busy,
-tdone => send_done,
-i2c_d => lcd_sda,
-i2c_c => lcd_scl);
+	clock => lcd_clk,
+	reset => lcd_rst,
+	tick => tick,
+	tbyte => send_byte,
+	ttrig => send_trig,
+	tcmd => send_mode,
+	tbusy => send_busy,
+	tdone => send_done,
+	i2c_d => lcd_sda,
+	i2c_c => lcd_scl
+);
 
 -- Generate 100kHz ticking signal allowing to
 -- achieve reliable 100kHz source without crossing
 -- clock domains
 TickGen : process (lcd_clk) begin
 	if rising_edge(lcd_clk) then
-		if (counter>=limit-1) then
+		if (lcd_rst='1') then
 			counter <= (others => '0');
-			tick <= '1';
-		else
-			counter <= counter + 1;
 			tick <= '0';
+		else
+			if (counter>=limit-1) then
+				counter <= (others => '0');
+				tick <= '1';
+			else
+				counter <= counter + 1;
+				tick <= '0';
+			end if;
 		end if;
 	end if;
 end process TickGen;
@@ -149,7 +158,9 @@ end process TickGen;
 -- FSM driving the LCD
 LcdFSM : process (lcd_clk) begin
 	if rising_edge(lcd_clk) then
-		if (tick='1') then
+		if (lcd_rst='1') then
+			init_fsm <= INITIAL;
+		elsif (tick='1') then
 			case (init_fsm) is
 				when INITIAL =>
 					lcd_done <= '0';

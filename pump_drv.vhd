@@ -33,6 +33,7 @@ use IEEE.STD_LOGIC_1164.ALL;
 
 entity pump_drv is port(
 pump_clk : in  std_logic;
+pump_rst : in  std_logic;
 pulse_en : in  std_logic;
 pulse_wd : in  integer;
 pulse_o  : out std_logic);
@@ -46,16 +47,21 @@ begin
 
 process (pump_clk) begin
 	if rising_edge(pump_clk) then
-		pulse_o <= '0';
-		if (pulse_en='1') then
-			if (counter<=pulse_wd) then
-				pulse_o <= '1';
-				counter <= counter + 1;
-			elsif (counter<limit) then
-				counter <= counter + 1;
+		if (pump_rst='1') then
+			counter <= 0;
+			pulse_o <= '0';
+		else
+			pulse_o <= '0';
+			if (pulse_en='1') then
+				if (counter<=pulse_wd) then
+					pulse_o <= '1';
+					counter <= counter + 1;
+				elsif (counter<limit) then
+					counter <= counter + 1;
+				else counter <= 0;
+				end if;
 			else counter <= 0;
 			end if;
-		else counter <= 0;
 		end if;
 	end if;
 end process;

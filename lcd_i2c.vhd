@@ -37,6 +37,7 @@ use IEEE.STD_LOGIC_1164.ALL;
 
 entity lcd_i2c is port(
 clock : in  std_logic;
+reset : in  std_logic;
 tick  : in  std_logic;
 tbyte : in  std_logic_vector(7 downto 0);
 ttrig : in  std_logic;
@@ -86,7 +87,9 @@ i2c_c <= 'Z' when (scl='1') else '0';
 
 i2cFSM : process (clock) begin
 	if rising_edge(clock) then
-		if (tick='1') then
+		if (reset='1') then
+			i2c_fsm <= IDLE;
+		elsif (tick='1') then
 			case (i2c_fsm) is
 				when IDLE =>
 					index <= 7;

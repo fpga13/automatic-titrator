@@ -33,6 +33,7 @@ use IEEE.STD_LOGIC_1164.ALL;
 
 entity keypad is port(
 key_clk : in std_logic;
+key_rst : in std_logic;
 key_col : in std_logic_vector(3 downto 0);
 key_row : out std_logic_vector(3 downto 0);
 key_out : out std_logic_vector(3 downto 0);
@@ -69,66 +70,77 @@ begin
 
 delayer : process (key_clk) begin
 	if rising_edge(key_clk) then
-		if (count=99_999) then
-			tick <= '1';
+		if (key_rst='1') then
+			tick <= '0';
 			count <= 0;
 		else
-			tick <= '0';
-			count <= count + 1;
+			if (count=99_999) then
+				tick <= '1';
+				count <= 0;
+			else
+				tick <= '0';
+				count <= count + 1;
+			end if;
 		end if;
 	end if;
 end process delayer;
 
 scanner : process (key_clk) begin
 	if rising_edge(key_clk) then
-		key_val <= '0';
-		key_out <= X"0";
-		key_row <= state;
-		if (tick='1') then
-			case (state) is
-				when STATE_ROW1 =>
-					state <= STATE_ROW2;
-					case (key_col) is
-						when "0001" => key_out <= X"1"; key_val <= '1';
-						when "0010" => key_out <= X"2"; key_val <= '1';
-						when "0100" => key_out <= X"3"; key_val <= '1';
-						when "1000" => key_out <= X"A"; key_val <= '1';
-						when others => key_out <= X"0"; key_val <= '0';
-					end case;
-				
-				when STATE_ROW2 =>
-					state <= STATE_ROW3;
-					case (key_col) is
-						when "0001" => key_out <= X"4"; key_val <= '1';
-						when "0010" => key_out <= X"5"; key_val <= '1';
-						when "0100" => key_out <= X"6"; key_val <= '1';
-						when "1000" => key_out <= X"B"; key_val <= '1';
-						when others => key_out <= X"0"; key_val <= '0';
-					end case;
-				
-				when STATE_ROW3 =>
-					state <= STATE_ROW4;
-					case (key_col) is
-						when "0001" => key_out <= X"7"; key_val <= '1';
-						when "0010" => key_out <= X"8"; key_val <= '1';
-						when "0100" => key_out <= X"9"; key_val <= '1';
-						when "1000" => key_out <= X"C"; key_val <= '1';
-						when others => key_out <= X"0"; key_val <= '0';
-					end case;
-				
-				when STATE_ROW4 =>
-					state <= STATE_ROW1;
-					case (key_col) is
-						when "0001" => key_out <= X"E"; key_val <= '1';
-						when "0010" => key_out <= X"0"; key_val <= '1';
-						when "0100" => key_out <= X"F"; key_val <= '1';
-						when "1000" => key_out <= X"D"; key_val <= '1';
-						when others => key_out <= X"0"; key_val <= '0';
-					end case;
-				
-				when others =>
-					state <= STATE_ROW1;
-			end case;
+		if (key_rst='1') then
+			key_val <= '0';
+			key_out <= X"0";
+			key_row <= STATE_ROW1;
+		else
+			key_val <= '0';
+			key_out <= X"0";
+			key_row <= state;
+			if (tick='1') then
+				case (state) is
+					when STATE_ROW1 =>
+						state <= STATE_ROW2;
+						case (key_col) is
+							when "0001" => key_out <= X"1"; key_val <= '1';
+							when "0010" => key_out <= X"2"; key_val <= '1';
+							when "0100" => key_out <= X"3"; key_val <= '1';
+							when "1000" => key_out <= X"A"; key_val <= '1';
+							when others => key_out <= X"0"; key_val <= '0';
+						end case;
+					
+					when STATE_ROW2 =>
+						state <= STATE_ROW3;
+						case (key_col) is
+							when "0001" => key_out <= X"4"; key_val <= '1';
+							when "0010" => key_out <= X"5"; key_val <= '1';
+							when "0100" => key_out <= X"6"; key_val <= '1';
+							when "1000" => key_out <= X"B"; key_val <= '1';
+							when others => key_out <= X"0"; key_val <= '0';
+						end case;
+					
+					when STATE_ROW3 =>
+						state <= STATE_ROW4;
+						case (key_col) is
+							when "0001" => key_out <= X"7"; key_val <= '1';
+							when "0010" => key_out <= X"8"; key_val <= '1';
+							when "0100" => key_out <= X"9"; key_val <= '1';
+							when "1000" => key_out <= X"C"; key_val <= '1';
+							when others => key_out <= X"0"; key_val <= '0';
+						end case;
+					
+					when STATE_ROW4 =>
+						state <= STATE_ROW1;
+						case (key_col) is
+							when "0001" => key_out <= X"E"; key_val <= '1';
+							when "0010" => key_out <= X"0"; key_val <= '1';
+							when "0100" => key_out <= X"F"; key_val <= '1';
+							when "1000" => key_out <= X"D"; key_val <= '1';
+							when others => key_out <= X"0"; key_val <= '0';
+						end case;
+					
+					when others =>
+						state <= STATE_ROW1;
+				end case;
+			end if;
 		end if;
 	end if;
 end process scanner;

@@ -33,16 +33,20 @@ library work;
 use work.utils.all;
 
 entity tx_core is
-generic(baudrate: integer);
+generic (
+	baudrate : integer;
+	uart_par : character;
+	uart_stp : integer range 1 to 2
+);
 port(
-tx_clk  : in  std_logic;
-tx_trig : in  std_logic;
-tx_data : in  std_logic_vector(15 downto 0);
-tx_busy : out std_logic;
-tx_done : out std_logic;
-tx_line : out std_logic;
-parity_mode : character;
-stopbit_mode: integer range 1 to 2);
+	tx_clk  : in  std_logic;
+	tx_rst  : in  std_logic;
+	tx_trig : in  std_logic;
+	tx_data : in  std_logic_vector(15 downto 0);
+	tx_busy : out std_logic;
+	tx_done : out std_logic;
+	tx_line : out std_logic
+);
 end tx_core;
 
 architecture Behavioral of tx_core is
@@ -73,77 +77,81 @@ begin
 tx_line <= tx;
 TXFSM : process (tx_clk) begin
 	if rising_edge(tx_clk) then
-		tx_done <= '0';
-		tx_busy <= '1';
-		case (fsm) is
-			when IDLE =>
-				tx <= '1';
-				tx_busy <= '0';
-				timer <= 0;
-				byte_index <= 0;
-				bit_index <= 0;
-				
-				if (tx_trig='1') then
-					fsm <= START_BIT;
-				end if;
-			
-			when START_BIT =>
-				tx <= '0';
-				bit_index <= 0;
-				
-				case (byte_index) is
-					when 0 => byte2send <= tx_data(15 downto 8);
-					when 1 => byte2send <= tx_data(7 downto 0);
-				end case;
-				
-				if (timer=CLKS_PER_BIT) then
+		if (tx_rst='1') then
+			fsm <= IDLE;
+		else
+			tx_done <= '0';
+			tx_busy <= '1';
+			case (fsm) is
+				when IDLE =>
+					tx <= '1';
+					tx_busy <= '0';
 					timer <= 0;
-					fsm <= DATA_BITS;
-				else timer <= timer + 1;
-				end if;
-			
-			when DATA_BITS =>
-				tx <= byte2send(bit_index);
-				if (timer=CLKS_PER_BIT) then
-					timer <= 0;
-					if (bit_index=7) then
-						bit_index <= 0;
-						if (parity_mode /= 'N') then
-							fsm <= PARITY_BIT;
-						else fsm <= STOP_BITS;
-						end if;
-					else bit_index <= bit_index + 1;
+					byte_index <= 0;
+					bit_index <= 0;
+					
+					if (tx_trig='1') then
+						fsm <= START_BIT;
 					end if;
-				else timer <= timer + 1;
-				end if;
-			
-			when PARITY_BIT =>
-				tx <= calc_parity(byte2send, parity_mode);
-				if (timer=CLKS_PER_BIT) then
-					timer <= 0;
-					fsm <= STOP_BITS;
-				else timer <= timer + 1;
-				end if;
-			
-			when STOP_BITS =>
-				tx <= '1';
-				if (timer=CLKS_PER_BIT) then
-					timer <= 0;
-					if (bit_index=stopbit_mode-1) then
-						if (byte_index=0) then fsm <= START_BIT; byte_index <= 1;
-						else fsm <= DONE_PULSE;
-						end if;
-					else bit_index <= bit_index + 1;
+				
+				when START_BIT =>
+					tx <= '0';
+					bit_index <= 0;
+					
+					case (byte_index) is
+						when 0 => byte2send <= tx_data(15 downto 8);
+						when 1 => byte2send <= tx_data(7 downto 0);
+					end case;
+					
+					if (timer=CLKS_PER_BIT) then
+						timer <= 0;
+						fsm <= DATA_BITS;
+					else timer <= timer + 1;
 					end if;
-				else timer <= timer + 1;
-				end if;
-			
-			when DONE_PULSE =>
-				tx <= '1';
-				tx_done <= '1';
-				tx_busy <= '0';
-				fsm <= IDLE;
-		end case;
+				
+				when DATA_BITS =>
+					tx <= byte2send(bit_index);
+					if (timer=CLKS_PER_BIT) then
+						timer <= 0;
+						if (bit_index=7) then
+							bit_index <= 0;
+							if (uart_par /= 'N') then
+								fsm <= PARITY_BIT;
+							else fsm <= STOP_BITS;
+							end if;
+						else bit_index <= bit_index + 1;
+						end if;
+					else timer <= timer + 1;
+					end if;
+				
+				when PARITY_BIT =>
+					tx <= calc_parity(byte2send, uart_par);
+					if (timer=CLKS_PER_BIT) then
+						timer <= 0;
+						fsm <= STOP_BITS;
+					else timer <= timer + 1;
+					end if;
+				
+				when STOP_BITS =>
+					tx <= '1';
+					if (timer=CLKS_PER_BIT) then
+						timer <= 0;
+						if (bit_index=uart_stp-1) then
+							if (byte_index=0) then fsm <= START_BIT; byte_index <= 1;
+							else fsm <= DONE_PULSE;
+							end if;
+						else bit_index <= bit_index + 1;
+						end if;
+					else timer <= timer + 1;
+					end if;
+				
+				when DONE_PULSE =>
+					tx <= '1';
+					tx_done <= '1';
+					tx_busy <= '0';
+					fsm <= IDLE;
+			end case;
+		end if;
 	end if;
 end process TXFSM;
 

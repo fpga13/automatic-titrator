@@ -36,6 +36,7 @@ use IEEE.STD_LOGIC_1164.ALL;
 
 entity adc_drv is port(
 adc_clk  : in  std_logic; -- clock
+adc_rst  : in  std_logic; -- reset
 adc_en   : in  std_logic; -- enable init
 adc_trig : in  std_logic; -- trigger
 adc_data : out std_logic_vector(15 downto 0); -- ADC data
@@ -128,8 +129,12 @@ end process TickGen;
 adc_conn <= '1' when (init_done=true) else '0';
 MainFSM : process (adc_clk) begin
 	if rising_edge(adc_clk) then
---		adc_err <= '0';
-		if (tick='1') then
+		if (adc_rst='1') then
+			sda <= '1';
+			scl <= '1';
+			sclk_fsm <= SCLK_HIGH;
+			adc_fsm <= INIT;
+		elsif (tick='1') then
 			busy <= '1';
 			done <= '0';
 			case (adc_fsm) is

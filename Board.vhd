@@ -34,18 +34,17 @@ use work.dtypes.all;
 use work.txt.all;
 
 entity Board is port(
-BaseClk   : in  std_logic; -- 12MHz
-i2c_sda   : inout std_logic; -- LCD SDA line
-i2c_clk   : out std_logic;  -- LCD SCL line
-key_rows  : out std_logic_vector(3 downto 0);
-key_cols  : in  std_logic_vector(3 downto 0);
-button    : in  std_logic;
-motor     : out std_logic;
-uart_rx   : in  std_logic;  -- UART RX line
-uart_tx   : out std_logic;  -- UART TX line
-pump_acid : out std_logic;  -- connector for acid pump
-pump_base : out std_logic;   -- connector for base pump
-debug_led : out std_logic_vector(1 downto 0);
+BaseClk   : in    std_logic; -- 12MHz
+reset     : in    std_logic; -- global hardware reset
+i2c_sda   : inout std_logic; -- I2C SDA line
+i2c_clk   : out   std_logic; -- I2C SCL line
+key_rows  : out   std_logic_vector(3 downto 0);
+key_cols  : in    std_logic_vector(3 downto 0);
+motor     : out   std_logic;  -- MOSFET driving motor
+uart_rx   : in    std_logic;  -- UART RX line
+uart_tx   : out   std_logic;  -- UART TX line
+pump_acid : out   std_logic;  -- connector for acid pump
+pump_base : out   std_logic;   -- connector for base pump
 --dummy_in  : in  std_logic_vector(3 downto 0);
 rgb_led   : out std_logic_vector(2 downto 0));
 end Board;
@@ -56,6 +55,7 @@ architecture Behavioral of Board is
 -- controls pumps for acid and base
 component pump_drv is port(
 pump_clk : in  std_logic;
+pump_rst : in  std_logic;
 pulse_en : in  std_logic;
 pulse_wd : in  integer;
 pulse_o  : out std_logic);
@@ -69,13 +69,15 @@ end component pump_drv;
 -- #  0  *  D
 -- where: # is 0xE and * is 0xF
 component keypad is port(
-key_clk : in std_logic;
-key_col : in std_logic_vector(3 downto 0);
+key_clk : in  std_logic;
+key_rst : in  std_logic;
+key_col : in  std_logic_vector(3 downto 0);
 key_row : out std_logic_vector(3 downto 0);
 key_out : out std_logic_vector(3 downto 0);
 key_val : out std_logic);
 end component;
 signal key : keys;
+
 
 -- LCD driver component
 -- sends ASCII characters via I2C
@@ -85,7 +87,8 @@ signal key : keys;
 -- there is no checking of connection
 component lcd_drv is port(
 lcd_clk  : in  std_logic; -- clock
-lcd_en   : in  std_logic;
+lcd_rst  : in  std_logic; -- reset
+lcd_en   : in  std_logic; -- trigger LCD boot sequence
 lcd_char : in  std_logic_vector(7 downto 0); -- ASCII character
 lcd_trig : in  std_logic; -- trigger
 lcd_rdy  : out std_logic; -- lcd ready
@@ -110,7 +113,8 @@ signal lcd : lcd_bundle;
 -- verification result can be viewed by adc_conn pin
 component adc_drv is port(
 adc_clk  : in  std_logic; -- clock
-adc_en   : in  std_logic;
+adc_rst  : in  std_logic; -- reset
+adc_en   : in  std_logic; -- trigger boot sequence of ADC
 adc_trig : in  std_logic; -- trigger
 adc_data : out std_logic_vector(15 downto 0); -- ADC data
 adc_conn : out std_logic; -- ADC connected flag
@@ -124,45 +128,49 @@ signal adc : adc_bundle;
 
 
 -- UART Core
--- Sends and receives data via UART protocol
--- It has constant configuration allowing to set:
--- [1] Parity bit: NONE (N), EVEN (E), ODD (O), MARK (M), SPACE (S)
--- [2] Stop bits: one (1) and two (2)
--- It expects received frame: [data MSB][data LSB]
--- It sends frame: [data MSB][data LSB]
+-- This module sends and receives data via UART protocol.
+-- It sends and expects to receive 2 bytes of data one after another
+-- It's available to configure as follows:
+-- baudrate (integer) - UART transmission speed
+-- parity (character):
+--------------------------
+-- character -- meaning --
+--    N      --  NONE   --
+--    E      --  EVEN   --
+--    O      --  ODD    --
+--    M      --  MARK   --
+--    S      --  SPACE  --
+--------------------------
+-- stopbits (integer 1-2) - number of stopbits
 component uart_drv is
-generic (baudrate : integer);
+generic (
+	baudrate : integer;
+	uart_par : character;
+	uart_stp : integer range 1 to 2
+);
 port(
-uart_clk : in  std_logic;
-uart_rx  : in  std_logic;
-rx_data  : out std_logic_vector(15 downto 0);
-rx_done  : out std_logic;
-uart_tx  : out std_logic;
-tx_trig  : in  std_logic;
-tx_data  : in  std_logic_vector(15 downto 0);
-tx_busy  : out std_logic;
-tx_done  : out std_logic;
-parity_mode : in character;
-stopbit_mode: in integer range 1 to 2);
+	uart_clk : in  std_logic;
+	uart_rst : in  std_logic;
+	uart_rx  : in  std_logic;
+	rx_data  : out std_logic_vector(15 downto 0);
+	rx_done  : out std_logic;
+	uart_tx  : out std_logic;
+	tx_trig  : in  std_logic;
+	tx_data  : in  std_logic_vector(15 downto 0);
+	tx_busy  : out std_logic;
+	tx_done  : out std_logic
+);
 end component uart_drv;
+
 signal uart : uart_bundle;
-signal uart_parity  : character;
-signal uart_stopbit : integer range 1 to 2;
 
--- Standard BRAM component
--- Address Width: 16 bit
--- Data Width:    16 bit
-component BRAM is port(
-clock : in std_logic;
-addr  : in std_logic_vector(15 downto 0);
-wren  : in std_logic;
-dati  : in std_logic_vector(15 downto 0);
-dato  : out std_logic_vector(15 downto 0));
-end component BRAM;
 
+-- RGB LED controller component
+-- Sends constant PWM to the RGB pins
+-- to power the LED
 component rgb_pwm is port(
 rgb_clk : in  std_logic;
-rgb_col : in  std_logic_vector(2 downto 0); --RGB
+rgb_col : in  std_logic_vector(2 downto 0);  -- RGB
 rgb_out : out std_logic_vector(2 downto 0)); -- RGB
 end component rgb_pwm;
 
@@ -176,7 +184,8 @@ type main_fsm_type is (
 	READ_ADC,
 	SEND_UART_SYMBOL,
 	SEND_UART,
-	DELAY_READ
+	DELAY_READ_P1,
+	DELAY_READ_P0
 ); signal main_fsm : main_fsm_type := INITIAL;
 
 type lcd_fsm_type is (
@@ -188,14 +197,16 @@ type lcd_fsm_type is (
 
 
 type init_states is (
-	INIT,    -- initial state
-	CAL4,    -- calibrate pH=4
-	CAL7,    -- calibrate pH=7
-	CLEAN,   -- clean pumps
-	SAMPLE,  -- read sample's pH value
-	READY,   -- device ready
-	ADC_E,   -- ADC disconnected
-	AN_DONE, -- Analysis done!
+	INIT,     -- initial state
+	CAL4,     -- calibrate pH=4
+	CAL7,     -- calibrate pH=7
+	CAL_SKIP, -- Question if user would like to skip the calibration
+	SEL_PUMP, -- select pump in case of skipped calibration
+	CLEAN,    -- clean pumps
+	SAMPLE,   -- read sample's pH value
+	READY,    -- device ready
+	ADC_E,    -- ADC disconnected
+	AN_DONE,  -- Analysis done!
 	
 	SETTINGS_MAIN,  -- Main settings screen
 	SETTINGS_UART,  -- UART commands settings
@@ -230,11 +241,15 @@ signal pH4 : std_logic_vector(15 downto 0) := (others => '0'); -- value for pH=4
 signal pH7 : std_logic_vector(15 downto 0) := (others => '0'); -- value for pH=7
 signal pHs : std_logic_vector(15 downto 0) := (others => '0'); -- starting pH
 
+signal skip_cal : std_logic := '0';
+signal pump_sel : std_logic := '0'; -- 0=ACID, 1=BASE
+
 begin
 
 -- connect acid pump
 PMP0 : pump_drv port map(
 	pump_clk => BaseClk,
+	pump_rst => reset,
 	pulse_en => acid_en,
 	pulse_wd => acid_flow,
 	pulse_o  => pump_acid
@@ -243,6 +258,7 @@ PMP0 : pump_drv port map(
 -- connect base pump
 PMP1 : pump_drv port map(
 	pump_clk => BaseClk,
+	pump_rst => reset,
 	pulse_en => base_en,
 	pulse_wd => base_flow,
 	pulse_o  => pump_base
@@ -251,6 +267,7 @@ PMP1 : pump_drv port map(
 -- Connect LCD module
 LCD0 : lcd_drv port map(
 	lcd_clk => BaseClk,
+	lcd_rst => reset,
 	lcd_en => lcd.en,
 	lcd_rdy => lcd.ready,
 	lcd_clr => lcd.clear,
@@ -265,6 +282,7 @@ LCD0 : lcd_drv port map(
 -- Keypad connection
 KEY0 : keypad port map(
 	key_clk => BaseClk,
+	key_rst => reset,
 	key_col => key_cols,
 	key_row => key_rows,
 	key_out => key.value,
@@ -274,6 +292,7 @@ KEY0 : keypad port map(
 -- Connect ADC module
 ADC0 : adc_drv port map (
 	adc_clk => BaseClk,
+	adc_rst => reset,
 	adc_en => adc.en,
 	adc_trig => adc.trig,
 	adc_data => adc.data,
@@ -286,9 +305,14 @@ ADC0 : adc_drv port map (
 );
 
 UART0 : uart_drv
-generic map(baudrate => 19_200)
-port map(
+generic map(
+	baudrate => 19_200,
+	uart_par => 'E',
+	uart_stp => 1
+)
+port map (
 	uart_clk => BaseClk,
+	uart_rst => reset,
 	uart_tx => uart_tx,
 	uart_rx => uart_rx,
 	rx_data => uart.rdata,
@@ -296,11 +320,11 @@ port map(
 	tx_data => uart.tdata,
 	tx_trig => uart.ttrig,
 	tx_busy => uart.tbusy,
-	tx_done => uart.tdone,
-	parity_mode => 'E',
-	stopbit_mode => 1
+	tx_done => uart.tdone
 );
 
+
+-- Process setting the speed of pumps
 PumpDrive : process (init_state) begin
 	case (init_state) is
 		when CAL4 => acid_flow <= 0; base_flow <= 0; motor <= '0';
@@ -314,43 +338,53 @@ PumpDrive : process (init_state) begin
 	end case;
 end process PumpDrive;
 
-PumpEnable : process (BaseClk) begin
-	if rising_edge(BaseClk) then
-		if (init_state=CLEAN) then
-			acid_en <= '1';
-			base_en <= '1';
-		elsif (init_state=READY) then
-			if (main_fsm=READ_ADC) or (main_fsm=SEND_UART) or (main_fsm=DELAY_READ) then
-				if ((pH4<pH7) and (pHs>pH7)) or ((pH4>pH7) and (pHs<pH7)) then -- began with alkaline sample
-					acid_en <= '1';
-					base_en <= '0';
-				elsif ((pH4<pH7) and (pHs<pH7)) or ((pH4>pH7) and (pHs>pH7)) then -- began with acidic sample
-					acid_en <= '0';
-					base_en <= '1';
-				else -- ???
-					acid_en <= '0';
-					base_en <= '0';
-				end if;
-			else
-				acid_en <= '0';
-				base_en <= '0';
-			end if;
-		
-		elsif (init_state=DEBUG_ACID) then
-			acid_en <= '1';
-			base_en <= '0';
-		elsif (init_state=DEBUG_BASE) then
-			acid_en <= '0';
-			base_en <= '1';
-		elsif (init_state=DEBUG_MIXER) then
+-- Process selecting working pump
+PumpEnable : process (main_fsm, init_state, pH4, pH7, pHs) begin
+	if (init_state=CLEAN) then -- cleaning
+		acid_en <= '1';
+		base_en <= '1';
+	elsif (pH4=X"0000" and pH7=X"0000" and pHs=X"0000") then -- calibration skipped
+		if (main_fsm=READ_ADC) or (main_fsm=SEND_UART) or (main_fsm=DELAY_READ_P1) then
+			case (pump_sel) is
+				when '0' => acid_en <= '1'; base_en <= '0';
+				when '1' => acid_en <= '0'; base_en <= '1';
+			end case;
+		else
 			acid_en <= '0';
 			base_en <= '0';
 		end if;
+	elsif (init_state=READY) then -- normal operation
+		if (main_fsm=READ_ADC) or (main_fsm=SEND_UART) or (main_fsm=DELAY_READ_P1) then
+			if ((pH4<pH7) and (pHs>pH7)) or ((pH4>pH7) and (pHs<pH7)) then -- began with alkaline sample
+				acid_en <= '1';
+				base_en <= '0';
+			elsif ((pH4<pH7) and (pHs<pH7)) or ((pH4>pH7) and (pHs>pH7)) then -- began with acidic sample
+				acid_en <= '0';
+				base_en <= '1';
+			else -- ???
+				acid_en <= '0';
+				base_en <= '0';
+			end if;
+		else
+			acid_en <= '0';
+			base_en <= '0';
+		end if;
+	
+	elsif (init_state=DEBUG_ACID) then
+		acid_en <= '1';
+		base_en <= '0';
+	elsif (init_state=DEBUG_BASE) then
+		acid_en <= '0';
+		base_en <= '1';
+	elsif (init_state=DEBUG_MIXER) then
+		acid_en <= '0';
+		base_en <= '0';
+	else
+		acid_en <= '0';
+		base_en <= '0';
 	end if;
 end process PumpEnable;
-		
-				
-		
+
 
 RGBDrive : process (main_fsm, init_state) begin
 	case (main_fsm) is
@@ -366,8 +400,9 @@ RGBDrive : process (main_fsm, init_state) begin
 		when DELAY_1S   => rgb_col <= "000"; -- IDLE
 		when READ_ADC   => rgb_col <= "011"; -- I2C bus used
 		when SEND_UART  => rgb_col <= "010"; -- UART flow
-		when DELAY_READ => rgb_col <= "001"; -- analysis in progress
+		when DELAY_READ_P0 | DELAY_READ_P1 => rgb_col <= "001"; -- analysis in progress
 		when SEND_UART_SYMBOL => rgb_col <= "010"; -- UART flow
+		when others => rgb_col <= "000";
 	end case;
 end process RGBDrive;
 
@@ -377,10 +412,6 @@ RGB0 : rgb_pwm port map(
 	rgb_out => rgb_led
 );
 
--- Configuration:
--- [1] ADC Input Channel Selection
--- [2] Enable UART commands
--- [3] Language (EN/PL)
 MainFSM : process (BaseClk)
 	variable ipHs : integer := 0;
 	variable ipH4 : integer := 0;
@@ -394,7 +425,10 @@ begin
 		lcd.trig   <= '0';
 		lcd.clear  <= '0';
 		uart.ttrig <= '0';
-		if (uart.rdone='1') then
+		if (reset='1') then
+			main_fsm <= INITIAL;
+			lcd_fsm <= CLEAR;
+		elsif (uart.rdone='1') and (uart.rdata /= X"AAAA") and (uart.rdata/=X"BBBB") and (cfg_uart='1') then
 			main_fsm <= WRITE_LCD;
 			init_phase <= 0;
 			case (uart.rdata) is
@@ -402,7 +436,7 @@ begin
 				when X"0001" => init_state <= CAL4;
 				when X"0002" => init_state <= CAL7;
 				when X"0003" =>
-					if (main_fsm=READ_ADC or main_fsm=DELAY_READ or main_fsm=SEND_UART) then
+					if (main_fsm=READ_ADC or main_fsm=DELAY_READ_P0 or main_fsm=DELAY_READ_P1 or main_fsm=SEND_UART) then
 						init_state <= CLEAN;
 					else
 						main_fsm <= main_fsm;
@@ -453,14 +487,16 @@ begin
 						when PREP =>
 							if (init_phase=0) then
 								case (init_state) is
-									when INIT    => lcd.char <= sel_lang(cfg_lang, char_index, EN_INITIAL_SCREEN, PL_INITIAL_SCREEN);
-									when CAL4    => lcd.char <= sel_lang(cfg_lang, char_index, EN_CALIBRATE_PH4, PL_CALIBRATE_PH4);
-									when CAL7    => lcd.char <= sel_lang(cfg_lang, char_index, EN_CALIBRATE_PH7, PL_CALIBRATE_PH7);
-									when CLEAN   => lcd.char <= sel_lang(cfg_lang, char_index, EN_PREP_PUMPS_PROG, PL_PREP_PUMPS_PROG);
-									when SAMPLE  => lcd.char <= sel_lang(cfg_lang, char_index, EN_PREPARE_SAMPLE, PL_PREPARE_SAMPLE);
-									when READY   => lcd.char <= sel_lang(cfg_lang, char_index, EN_DEVICE_READY, PL_DEVICE_READY);
-									when ADC_E   => lcd.char <= sel_lang(cfg_lang, char_index, EN_ADC_DISCONNECTED, PL_ADC_DISCONNECTED);
-									when AN_DONE => lcd.char <= sel_lang(cfg_lang, char_index, EN_ANALYSIS_DONE, PL_ANALYSIS_DONE); 
+									when INIT     => lcd.char <= sel_lang(cfg_lang, char_index, EN_INITIAL_SCREEN, PL_INITIAL_SCREEN);
+									when CAL4     => lcd.char <= sel_lang(cfg_lang, char_index, EN_CALIBRATE_PH4, PL_CALIBRATE_PH4);
+									when CAL7     => lcd.char <= sel_lang(cfg_lang, char_index, EN_CALIBRATE_PH7, PL_CALIBRATE_PH7);
+									when SEL_PUMP => lcd.char <= EN_SEL_PUMP(char_index);
+									when CAL_SKIP => lcd.char <= EN_CAL_SKIP(char_index);
+									when CLEAN    => lcd.char <= sel_lang(cfg_lang, char_index, EN_PREP_PUMPS_PROG, PL_PREP_PUMPS_PROG);
+									when SAMPLE   => lcd.char <= sel_lang(cfg_lang, char_index, EN_PREPARE_SAMPLE, PL_PREPARE_SAMPLE);
+									when READY    => lcd.char <= sel_lang(cfg_lang, char_index, EN_DEVICE_READY, PL_DEVICE_READY);
+									when ADC_E    => lcd.char <= sel_lang(cfg_lang, char_index, EN_ADC_DISCONNECTED, PL_ADC_DISCONNECTED);
+									when AN_DONE  => lcd.char <= sel_lang(cfg_lang, char_index, EN_ANALYSIS_DONE, PL_ANALYSIS_DONE); 
 									when SETTINGS_MAIN => lcd.char <= sel_lang(cfg_lang, char_index, EN_SETTINGS_MAINSCREEN, PL_SETTINGS_MAINSCREEN);
 									when SETTINGS_LANG => lcd.char <= sel_lang(cfg_lang, char_index, EN_SETTINGS_LANG_SEL, PL_SETTINGS_LANG_SEL);
 									when SETTINGS_UART => lcd.char <= sel_lang(cfg_lang, char_index, EN_SETTINGS_UART_CMDS, PL_SETTINGS_UART_CMDS);
@@ -516,7 +552,7 @@ begin
 								if (key.value=X"1") then
 									init_state <= SETTINGS_MAIN;
 								elsif (key.value=X"2") then
-									init_state <= CAL4;
+									init_state <= CAL_SKIP;
 								elsif (key.value=X"3") then
 									init_state <= DEBUG_MAIN;
 								else main_fsm <= WAIT_BTN;
@@ -570,6 +606,27 @@ begin
 								main_fsm <= WAIT_BTN;
 								init_state <= ADC_E;
 							
+							when CAL_SKIP =>
+								if (key.value=X"1") then
+									init_state <= CAL4;
+								elsif (key.value=X"2") then
+									skip_cal <= '1';
+									init_state <= SEL_PUMP;
+								else main_fsm <= WAIT_BTN;
+								end if;
+							
+							when SEL_PUMP =>
+								if (key.value=X"A") then
+									pump_sel <= '0';
+									init_phase <= 0;
+									init_state <= CLEAN;
+								elsif (key.value=X"B") then
+									pump_sel <= '1';
+									init_phase <= 0;
+									init_state <= CLEAN;
+								else main_fsm <= WAIT_BTN;
+								end if;
+							
 							when CAL4 =>
 								if (key.value=X"A") or (uart.rdata=X"AAAA") then
 									if (init_phase=0) then
@@ -594,9 +651,15 @@ begin
 							
 							when CLEAN =>
 								if (key.value=X"A") or (uart.rdata=X"AAAA") then
-									init_state <= SAMPLE;
+									if ((pH4=X"0000") and (pH7=X"0000")) then
+										init_state <= READY;
+									else init_state <= SAMPLE;
+									end if;
 								elsif (key.value=X"B") or (uart.rdata=X"BBBB") then
-									init_state <= CAL7;
+									if ((pH4=X"0000") and (pH7=X"0000")) then
+										init_state <= SEL_PUMP;
+									else init_state <= CAL7;
+									end if;
 								else main_fsm <= WAIT_BTN;
 								end if;
 							
@@ -636,7 +699,7 @@ begin
 					end if;
 				
 				when DELAY_1S =>
-					if (delay_cnt=11_999_999) then
+					if (delay_cnt>=11_999_999) then
 						delay_cnt <= 0;
 						main_fsm <= READ_ADC;
 					else delay_cnt <= delay_cnt + 1;
@@ -685,13 +748,12 @@ begin
 							when CAL7   => init_state <= CLEAN;  main_fsm <= WRITE_LCD;
 							when CLEAN  => init_state <= SAMPLE; main_fsm <= WRITE_LCD;
 							when SAMPLE => init_state <= READY;  main_fsm <= WRITE_LCD;
-							when READY  => init_state <= READY;  main_fsm <= DELAY_READ;
+							when READY  => init_state <= READY;  main_fsm <= DELAY_READ_P1;
 							when others  => init_state <= CAL4;   main_fsm <= INITIAL;
 						end case;
 					end if;
 				
-				-- enter titration end point detection logic here!
-				when DELAY_READ =>
+				when DELAY_READ_P1 =>
 					ipHs := to_integer(unsigned(pHs));
 					ipH4 := to_integer(unsigned(pH4));
 					ipH7 := to_integer(unsigned(pH7));
@@ -706,15 +768,24 @@ begin
 						init_phase <= 0;
 						init_state <= AN_DONE;
 					else
-						if (delay_cnt=2_999_999) then
+						if (delay_cnt>=2_999_999) then
 							delay_cnt <= 0;
-							main_fsm <= READ_ADC;
+							main_fsm <= DELAY_READ_P0;
 						else delay_cnt <= delay_cnt + 1;
 						end if;
 					end if;
+				
+				when DELAY_READ_P0 =>
+				    if (delay_cnt>=5_999_999) then
+				        delay_cnt <= 0;
+				        main_fsm <= READ_ADC;
+				    else delay_cnt <= delay_cnt + 1;
+				    end if;
+				    
 			end case;
 		end if;
 	end if;
 end process MainFSM;
+
 end Behavioral;
 

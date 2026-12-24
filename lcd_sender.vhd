@@ -33,6 +33,7 @@ use IEEE.STD_LOGIC_1164.ALL;
 
 entity lcd_sender is port(
 clock : in  std_logic;
+reset : in  std_logic;
 tick  : in  std_logic;
 tbyte : in  std_logic_vector(7 downto 0);
 ttrig : in  std_logic;
@@ -48,6 +49,7 @@ architecture Behavioral of lcd_sender is
 -- I2C component - sends I2C packets to the I2C display
 component lcd_i2c is port(
 clock : in  std_logic;
+reset : in  std_logic;
 tick  : in  std_logic;
 tbyte : in  std_logic_vector(7 downto 0);
 ttrig : in  std_logic;
@@ -62,7 +64,6 @@ type send_fsm_type is (
 	PREP_BYTE,
 	SEND_BYTE,
 	WAIT_BYTE,
-	DELAY_BYTE,
 	DONE
 );
 
@@ -80,6 +81,7 @@ begin
 
 LCD_IIC0 : lcd_i2c port map(
 clock => clock,
+reset => reset,
 tick => tick,
 tbyte => i2c_byte,
 ttrig => i2c_trig,
@@ -93,7 +95,9 @@ SendFSM : process (clock)
 	variable  enabler  : std_logic := '1';
 begin
 	if rising_edge(clock) then
-		if (tick='1') then
+		if (reset='1') then
+			send_fsm <= IDLE;
+		elsif (tick='1') then
 			tdone <= '0';
 			tbusy <= '1';
 			case (send_fsm) is
@@ -126,17 +130,9 @@ begin
 						send_fsm <= DONE;
 						byte_index <= 0;
 					else
-						send_fsm <= DELAY_BYTE;
+						send_fsm <= PREP_BYTE;
 						byte_index <= byte_index + 1;
 					end if;
-				
-				when DELAY_BYTE =>
-					send_fsm <= PREP_BYTE;
---					if (delay_cnt=10_000) then
---						delay_cnt <= 0;
---						send_fsm <= PREP_BYTE;
---					else delay_cnt <= delay_cnt + 1;
---					end if;
 				
 				when DONE =>
 					tbusy <= '0';
