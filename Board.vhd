@@ -339,7 +339,14 @@ PumpDrive : process (init_state) begin
 end process PumpDrive;
 
 -- Process selecting working pump
-PumpEnable : process (main_fsm, init_state, pH4, pH7, pHs) begin
+PumpEnable : process (
+	main_fsm,
+	init_state,
+	pH4,
+	pH7,
+	pHs,
+	pump_sel
+) begin
 	if (init_state=CLEAN) then -- cleaning
 		acid_en <= '1';
 		base_en <= '1';
@@ -444,6 +451,7 @@ begin
 					end if;
 				when X"0004" => init_state <= CLEAN;
 				when X"0005" => init_state <= READY;
+				when X"0006" => init_state <= AN_DONE;
 				
 				when X"DB00" => init_state <= DEBUG_ACID;
 				when X"DB01" => init_state <= DEBUG_BASE;
@@ -607,9 +615,9 @@ begin
 								init_state <= ADC_E;
 							
 							when CAL_SKIP =>
-								if (key.value=X"1") then
+								if (key.value=X"2") then
 									init_state <= CAL4;
-								elsif (key.value=X"2") then
+								elsif (key.value=X"1") then
 									skip_cal <= '1';
 									init_state <= SEL_PUMP;
 								else main_fsm <= WAIT_BTN;
@@ -620,10 +628,12 @@ begin
 									pump_sel <= '0';
 									init_phase <= 0;
 									init_state <= CLEAN;
+									main_fsm <= SEND_UART_SYMBOL;
 								elsif (key.value=X"B") then
 									pump_sel <= '1';
 									init_phase <= 0;
 									init_state <= CLEAN;
+									main_fsm <= SEND_UART_SYMBOL;
 								else main_fsm <= WAIT_BTN;
 								end if;
 							
@@ -728,13 +738,20 @@ begin
 					case (init_state) is
 						when CAL4 => uart.tdata <= X"FFFE"; pH4 <= adc.data;
 						when CAL7 => uart.tdata <= X"FFFF"; pH7 <= adc.data;
+						when CLEAN =>
+							if (skip_cal='1') then uart.tdata <= X"FFCA";
+							else uart.tdata <= X"FEFE";
+							end if;
 						when others => uart.tdata <= X"FEFE";
 					end case;
 					
 					if (uart.tbusy='0') and (uart.tdone='0') then
 						uart.ttrig <= '1';
 					elsif (uart.tdone='1') then
-						main_fsm <= SEND_UART;
+						if (skip_cal='1') then
+							main_fsm <= WRITE_LCD;
+						else main_fsm <= SEND_UART;
+						end if;
 					end if;
 				
 				when SEND_UART =>
@@ -759,6 +776,7 @@ begin
 					ipH7 := to_integer(unsigned(pH7));
 					iadc := to_integer(unsigned(adc.data));
 					
+					-- Analysis exit conditions
 					if ((ipH4>ipH7) and (ipHs>ipH7) and (iadc<=3*(ipH7-ipH4)+ipH4)) or
 					   ((ipH4<ipH7) and (ipHs<ipH7) and (iadc>=3*(ipH7-ipH4)+ipH4)) or
 					   ((ipH4>ipH7) and (ipHs<ipH7) and (iadc>=(ipH4-ipH7)/2+ipH4)) or
